@@ -132,6 +132,12 @@ function InlineTextEditor({ props }: { props: OverlayRenderProps }) {
   return (
     <div
       className="dw-inline-editor-wrap"
+      // 关键：编辑框内的任何点击都不能冒泡到 .pdf-page 的 onClick，
+      // 否则 260ms 后的 hitTest → select 会命中编辑框下方的对象（如覆盖整页的背景 Path），
+      // 把主选从被编辑对象掉包，提交时 Core 校验「主选≠被编辑对象」失败。
+      onClick={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
       style={{
         left: `${box.left}%`,
         top: `${box.top}%`,
@@ -145,6 +151,8 @@ function InlineTextEditor({ props }: { props: OverlayRenderProps }) {
         value={draft}
         autoFocus
         onChange={(event) => setDraft(event.target.value)}
+        onClick={(event) => event.stopPropagation()}
+        onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();

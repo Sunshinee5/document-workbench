@@ -522,6 +522,11 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     if (event.button !== 0) {
       return;
     }
+    // 编辑事务期间禁止框选：框选结束会 clearSelection 改主选，导致提交时
+    // 「选择已变化，当前主选对象不是被编辑对象」。退出编辑后再框选。
+    if (editingObjectId !== null) {
+      return;
+    }
     const rect = event.currentTarget.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
@@ -712,6 +717,17 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
               // 框选结束后的 click 是浏览器补发的，不能再写一次单击选择。
               // detail > 1 是双击的第二次 click：交给 onDoubleClick 处理。
               if (event.detail > 1 || Date.now() < suppressClickUntilRef.current) {
+                return;
+              }
+              // 编辑事务期间禁止页面单击改写 Selection：Core 的 commit 要求主选必须是被编辑对象，
+              // 编辑态下点页面任何位置（含编辑框冒泡）若触发 hitTest → select 命中别的对象，
+              // 主选就会被掉包，提交时报「选择已变化，当前主选对象不是被编辑对象」。
+              // 退出编辑用 Esc / 取消按钮，不走页面单击。
+              if (editingObjectId !== null) {
+                if (clickSelectionTimerRef.current !== null) {
+                  window.clearTimeout(clickSelectionTimerRef.current);
+                  clickSelectionTimerRef.current = null;
+                }
                 return;
               }
               // 先把挂起的单击选择取消：每个 click 只保留最后一次的坐标。

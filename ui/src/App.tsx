@@ -513,6 +513,10 @@ export default function App() {
     page: number, x: number, y: number, widthPx: number, rotation: number,
     mods: { ctrl: boolean; shift: boolean },
   ) => {
+    // 最终门禁：真正写 Selection 的入口。编辑事务期间禁止改主选——
+    // Core 的 commit 要求主选必须仍是被编辑对象，任何单击命中别的对象（如背景大 Path）
+    // 都会让提交报「选择已变化，当前主选对象不是被编辑对象」。退出编辑用 Esc / 取消按钮。
+    if (editor.snapshot.editing.active) return;
     void (async () => {
       const hit = await editor.hitTest(page, x, y, widthPx, rotation);
       if (hit) {
