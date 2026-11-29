@@ -421,9 +421,13 @@ fn qa_real_pdf_ui_points_hit_select_and_edit() {
     let _ = std::fs::remove_file(&dst);
 }
 
-/// 已知问题（与本次 CTM 修复无关）：PdfSaver::stage_content_patch 用 `Stream::set_content`
-/// 写入明文，但没有清掉原流的 `/Filter/FlateDecode`；lopdf 重新读取时静默得到空字节，
-/// 保存后重新解析得到 0 个对象。断言保持原样，待 save.rs 改用 `set_plain_content` 后解忽略。
+/// 已知局限（非 save 过滤器 bug）：`save.rs` 的 `/Filter` 清理已修复，真实 PDF 保存后
+/// 文本可正常落盘（见 commit_e2e 与真实样本诊断）。本测试仍忽略，原因有二：
+/// 1. `open_service` 用 `PageLayout::from_count(1)` 硬编码页数，真实样本是 2 页，
+///    保存只处理 1 页 → page_count 断言不成立；
+/// 2. 断言期望整串连续 unicode（如「不不」）作为同一对象存在，但真实 PDF 的 ToUnicode
+///    逐字 bfchar 会被 Parser 拆成单字对象，重写后不再连续。
+/// 要解忽略需先修这两点，与 Filter 修复无关。
 #[test]
 #[ignore = "既有 PdfSaver 过滤器 bug：保存 FlateDecode 内容流后重新解析为 0 对象；非本次 CTM 修复引入"]
 fn qa_real_pdf_save_roundtrip() {

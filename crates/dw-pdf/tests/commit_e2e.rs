@@ -280,3 +280,60 @@ fn commit_then_save_then_reload_shows_new_text_on_page() {
     }
     let _ = std::fs::remove_file(&path);
 }
+
+/// C-7 联动回归：编辑态下主选被改写（清空 / 掉包）后，编辑会话必须按规范自动取消，
+/// 快照立刻反映 editing.active=false，而不是把用户困在「主选≠被编辑对象」的死事务里。
+/// 同时验证取消后重新选择 → 进入编辑 → 提交仍能成功（联动不破坏正常链路）。
+#[test]
+fn selection_change_auto_cancels_editing_then_reedit_commits() {
+    let path = temp_path("c7-selection-cancel");
+    write_pdf(&path);
+    let (mut session, mut events, id, mut service) = setup(&path);
+    let object_id = select_text_object(&mut service, &mut session, &mut events, id);
+
+    // 1) 进入编辑态。
+    {
+        let document = session.documents.get(id).expect("文档存在");
+        service
+            .begin_edit(&session, document, &mut events, object_id, ORIGINAL_TEXT.to_string())
+            .expect("进入编辑态成功");
+    }
+    {
+        let document = session.documents.get(id).expect("文档存在");
+        assert!(service.snapshot(&session, document, 1, 1.0).editing.active);
+    }
+
+    // 2) 主选被改写（清空选择等同主选变化）→ C-7 联动应自动取消编辑会话。
+    service
+        .clear_selection(&mut session, &mut events, 1)
+        .expect("清空选择成功");
+    {
+        let document = session.documents.get(id).expect("文档存在");
+        let snapshot = service.snapshot(&session, document, 1, 1.0);
+        assert!(
+            !snapshot.editing.active,
+            "主选变化后编辑会话必须自动结束（C-7），否则用户会卡在无法提交的死事务"
+        );
+        assert_eq!(snapshot.editing.object_id, None, "取消后不应残留编辑对象");
+    }
+
+    // 3) 取消后重新选择原对象 → 再进入编辑 → 提交，链路仍完整。
+    service
+        .select(&mut session, &mut events, 1, object_id, false, false, false)
+        .expect("重新选择成功");
+    let commit = {
+        let document = session.documents.get(id).expect("文档存在");
+        service
+            .begin_edit(&session, document, &mut events, object_id, ORIGINAL_TEXT.to_string())
+            .expect("再次进入编辑态成功");
+        service
+            .commit(&session, document, &mut events, Some(COMMITTED_TEXT.to_string()))
+            .expect("再次提交成功")
+    };
+    assert_eq!(
+        commit.object.as_text().expect("仍是文本").unicode.as_deref(),
+        Some(COMMITTED_TEXT),
+        "联动取消后重新编辑提交应正常落文本"
+    );
+    let _ = std::fs::remove_file(&path);
+}

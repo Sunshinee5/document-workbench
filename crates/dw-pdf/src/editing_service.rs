@@ -393,6 +393,13 @@ impl ObjectEditingService {
                 events,
             )
             .map_err(|error| service_error(error.to_string()))?;
+        // 规范 C-7 / `12` §十二：主选变化后编辑会话必须自动结束。
+        // 生产链路此前漏接此联动，导致主选被别的对象（如覆盖整页的背景 Path）掉包后
+        // 编辑态仍挂着，提交时 Core 校验「主选≠被编辑对象」失败。取消后 snapshot 立即
+        // 反映 editing.active=false，而不是把用户困在无法提交的事务里。
+        let _ = self
+            .editing
+            .on_selection_changed(session.selection_state(), events);
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
@@ -413,6 +420,10 @@ impl ObjectEditingService {
         selection
             .run(session, page_ref, None, SelectionCommand::Clear, events)
             .map_err(|error| service_error(error.to_string()))?;
+        // 规范 C-7：清空主选等同主选变化，编辑会话必须自动结束（见 select 注释）。
+        let _ = self
+            .editing
+            .on_selection_changed(session.selection_state(), events);
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
@@ -439,6 +450,10 @@ impl ObjectEditingService {
         selection
             .run(session, page_ref, None, SelectionCommand::SelectAll(ids), events)
             .map_err(|error| service_error(error.to_string()))?;
+        // 规范 C-7：全选会改写主选，编辑会话必须自动结束（见 select 注释）。
+        let _ = self
+            .editing
+            .on_selection_changed(session.selection_state(), events);
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }

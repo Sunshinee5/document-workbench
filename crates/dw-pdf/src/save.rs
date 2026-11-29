@@ -346,6 +346,10 @@ impl PdfSaver {
         let stream = object
             .as_stream_mut()
             .map_err(|_| driver_error(format!("对象 {} 不是内容流", stream_xref.0)))?;
+        // set_content 写入的是明文 operator 字节；原内容流若声明 /Filter /FlateDecode，
+        // 保留该键会让解析器把明文当 zlib 数据解压，保存后重解析丢失全部文本。
+        // 写入明文必须同步移除 /Filter，否则「提交成功但保存后文字全空」（AD-25）。
+        stream.dict.remove(b"Filter");
         stream.set_content(bytes);
         if !staged.content_object_ids.contains(&stream_xref) {
             staged.content_object_ids.push(stream_xref);
