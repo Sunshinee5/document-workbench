@@ -556,11 +556,8 @@ impl ObjectEditingService {
 
         // 18-08 内容流重写：源流优先取「本页已暂存补丁」，保证多次编辑叠加而不是互相覆盖。
         let source = self.source_stream(document, page_id)?;
-        let operator_index = decode_operators(&source)
-            .map_err(|error| service_error(error.to_string()))?
-            .iter()
-            .position(|operator| operator.name == "Tj" || operator.name == "TJ")
-            .ok_or_else(|| service_error("该页找不到文本绘制操作符，无法重写内容流"))?;
+        // 按目标对象原始字形精确定位其 Tj，绝不误改同页其它文本对象（真实 PDF 一页数百 Tj）。
+        let operator_index = self.locate_text_operator(&commit.object, &source)?;
         let request = RewriteRequest::new(
             commit.clone(),
             font_patch,
@@ -653,11 +650,7 @@ impl ObjectEditingService {
         };
 
         let source = self.source_stream(document, page_id)?;
-        let operator_index = decode_operators(&source)
-            .map_err(|error| service_error(error.to_string()))?
-            .iter()
-            .position(|operator| operator.name == "Tj" || operator.name == "TJ")
-            .ok_or_else(|| service_error("该页找不到文本绘制操作符"))?;
+        let operator_index = self.locate_text_operator(&object, &source)?;
         let commit = EditingCommit {
             object: object.clone(),
             diff: diff.clone(),
@@ -731,6 +724,75 @@ impl ObjectEditingService {
             pending_patches: document.pending_content_patch_count(),
             revision: self.revision,
         }
+    }
+
+    /// 定位被编辑文本对象在内容流里对应的 Tj / TJ Operator 下标。
+    ///
+    /// 关键修复：早期实现无条件取「该页第一个 Tj」，在真实多对象 PDF 上会改错对象
+    /// （页眉日期等），导致提交后整页文字错乱、保存后文本全丢。这里改用对象自带的
+    /// 原始字形序列 `TextObject.glyphs` 在源流里精确匹配：
+    ///   - 双字节（Identity-H）按大端 u16 编码字节匹配；
+    ///   - 单字节按 u8 字节匹配。
+    /// 匹配不到时回退到第一个 Tj/TJ，保证合成 / 单对象 PDF 的既有行为不变。
+    fn locate_text_operator(
+        &self,
+        object: &dw_core::object::Object,
+        source: &[u8],
+    ) -> Result<usize, DriverError> {
+        let operators = decode_operators(source)
+            .map_err(|error| service_error(error.to_string()))?;
+        let first_text = operators
+            .iter()
+            .position(|op| op.name == "Tj" || op.name == "TJ")
+            .ok_or_else(|| service_error("该页找不到文本绘制操作符，无法重写内容流"))?;
+
+        let glyphs: &[u32] = match object.as_text() {
+            Some(text) => &text.glyphs,
+            None => return Ok(first_text),
+        };
+        if glyphs.is_empty() {
+            return Ok(first_text);
+        }
+        // 双字节 / 单字节两种候选字节序列。
+        let two_byte: Vec<u8> = glyphs
+            .iter()
+            .flat_map(|g| u16::try_from(*g).unwrap_or(0).to_be_bytes())
+            .collect();
+        let one_byte: Vec<u8> = glyphs
+            .iter()
+            .map(|g| u8::try_from(*g).unwrap_or(0))
+            .collect();
+
+        let extract = |op: &dw_core::content::PdfOperator| -> Option<Vec<u8>> {
+            if op.name != "Tj" && op.name != "TJ" {
+                return None;
+            }
+            match op.operands.first() {
+                Some(dw_core::content::PdfOperand::String(bytes)) => Some(bytes.clone()),
+                Some(dw_core::content::PdfOperand::Array(items)) => {
+                    let mut all = Vec::new();
+                    for item in items {
+                        if let dw_core::content::PdfOperand::String(bytes) = item {
+                            all.extend_from_slice(bytes);
+                        }
+                    }
+                    Some(all)
+                }
+                _ => None,
+            }
+        };
+
+        for candidate in [&two_byte, &one_byte] {
+            if candidate.is_empty() {
+                continue;
+            }
+            for (index, op) in operators.iter().enumerate() {
+                if extract(op).as_deref() == Some(candidate.as_slice()) {
+                    return Ok(index);
+                }
+            }
+        }
+        Ok(first_text)
     }
 
     /// 当前页的源内容流：优先用「已暂存补丁」的编码结果，实现多次编辑叠加。
