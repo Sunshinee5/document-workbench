@@ -69,6 +69,9 @@ export default function App() {
   const [editorState, setEditorState] = useState(() => editor.snapshot);
   // 编辑事务初值：beginEdit 成功时锁定被编辑对象的原文，不随 Inspector 的 primary 刷新而变。
   const [editingInitialText, setEditingInitialText] = useState('');
+  // 编辑框草稿镜像：保存前若用户没按 Enter，用它把改动提交进 Core，
+  // 避免「保存成功但数字没变、编辑框关不掉」。ref 不触发重渲染。
+  const editingDraftRef = useRef<string | null>(null);
   const eventBridge = useMemo(() => new EventBridge(), []);
   const [feedback, setFeedback] = useState(() => eventBridge.snapshot);
   const ocr = useMemo(() => new OcrController(), []);
@@ -336,6 +339,7 @@ export default function App() {
     setModeState('browse');
     editor.setMode('browse');
     setEditingInitialText('');
+    editingDraftRef.current = null;
     pollFeedback();
     push(`已提交编辑（v${info.before_version} → v${info.after_version}），按 Ctrl+S 保存后页面可见`, 'success');
   }, [editor, viewModel, state.activeDocumentId, pollFeedback, push]);
@@ -373,12 +377,22 @@ export default function App() {
     openPath: (path) => void viewModel.openPath(path).then(pollFeedback),
     save: () => {
       eventBridge.markSaving();
-      void viewModel.save().then(() => {
+      void (async () => {
+        // 保存前先提交未 Enter 的草稿：否则 Save 只保存 Core 里的工作副本，
+        // 用户在编辑框敲的数字还停在前端草稿里，表现为「保存成功但数字没变」。
+        const draft = editingDraftRef.current;
+        if (editor.snapshot.editing.active && draft !== null && draft !== editingInitialText) {
+          const info = await editor.commit(draft);
+          if (info) {
+            acceptCommit(info);
+          }
+        }
+        await viewModel.save();
         refreshEditor();
         pollFeedback();
-        // 命令已返回：清 pending，避免后端不写盘（Clean 跳过）时永久停在“保存中…”。
+        // 命令已返回：清 pending，避免后端不写盘（Clean 跳过）时永久停在"保存中…"。
         eventBridge.settleSave(viewModel.snapshot.dirty);
-      });
+      })();
     },
     saveAs: () => {
       eventBridge.markSaving();
@@ -439,6 +453,7 @@ export default function App() {
         if (editing.active && editing.objectId === primary) {
           // 锁定编辑对象原文：编辑框草稿只认这一份初值，不随 Inspector 刷新而变。
           setEditingInitialText(info?.text?.unicode ?? '');
+          editingDraftRef.current = info?.text?.unicode ?? '';
           setModeState('edit');
           editor.setMode('edit');
         } else {
@@ -452,6 +467,7 @@ export default function App() {
       setModeState('browse');
       editor.setMode('browse');
       setEditingInitialText('');
+      editingDraftRef.current = null;
       pollFeedback();
     }),
     replaceText: (text) => void editor.commit(text).then(acceptCommit),
@@ -559,6 +575,7 @@ export default function App() {
       if (editing.active && editing.objectId === hit.object_id) {
         // 锁定编辑对象原文：与 beginEdit 入口一致，避免 Inspector 刷新污染草稿。
         setEditingInitialText(info?.text?.unicode ?? '');
+        editingDraftRef.current = info?.text?.unicode ?? '';
         setModeState('edit');
         editor.setMode('edit');
       } else {
@@ -803,6 +820,7 @@ export default function App() {
                 editingObjectId={editorState.editing.objectId}
                 editingText={editingInitialText}
                 onCommitText={(text) => actions.replaceText(text)}
+                onDraftChange={(text) => { editingDraftRef.current = text; }}
                 onCancelEdit={() => actions.cancel()}
                 hoverKind={editorState.hover?.kind_label ?? ''}
                 hoverPriority={hoverPriority}

@@ -150,7 +150,10 @@ function InlineTextEditor({ props }: { props: OverlayRenderProps }) {
         aria-label="页面内文本编辑"
         value={draft}
         autoFocus
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          props.onDraftChange?.(event.target.value);
+        }}
         onClick={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
@@ -176,10 +179,12 @@ function InlineTextEditor({ props }: { props: OverlayRenderProps }) {
           event.stopPropagation();
         }}
         onBlur={() => {
-          // 失焦不自动提交：避免点击 Inspector 时产生双提交；提交仍走 Enter / Ribbon。
-          // 有未提交改动时用唯一 ToastStack 轻提示，不弹 alert / dialog。
+          // 失焦不提交，避免与点「保存」按钮触发的 save 前提交重复（双提交会让第二次
+          // 因「无进行中事务」失败）。草稿已通过 onDraftChange 上报到保存动作，
+          // 用户按 Enter / 点提交按钮 / 点保存按钮都能正确提交，不依赖失焦。
+          // 仅给出轻提示，不弹 alert / dialog。
           if (draft !== initialText) {
-            props.notify?.('文本修改未提交，按 Enter 保存或 Esc 取消');
+            props.notify?.('修改将在按 Enter 或保存时提交');
           }
         }}
       />

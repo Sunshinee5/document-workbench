@@ -199,6 +199,8 @@ export interface OverlayRenderProps {
   editingText?: string;
   /** 18C：Inline Editor 提交（走 editor_commit）。 */
   onCommitText?: (text: string) => void;
+  /** 草稿变化上报：让 Save 动作能在写盘前提交未 Enter 的改动，避免「保存成功但数字没变」。 */
+  onDraftChange?: (text: string) => void;
   /** 18C：Inline Editor 取消（走 editor_cancel）。 */
   onCancelEdit?: () => void;
   /** 18C：命中优先级提示（hover 时显示）。 */

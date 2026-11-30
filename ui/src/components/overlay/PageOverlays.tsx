@@ -60,6 +60,7 @@ export interface PageOverlaysProps {
   editingObjectId: string | null;
   editingText?: string;
   onCommitText?: (text: string) => void;
+  onDraftChange?: (text: string) => void;
   onCancelEdit?: () => void;
   hoverKind?: string;
   hoverPriority?: string;
@@ -97,6 +98,7 @@ export function PageOverlays({
   editingObjectId,
   editingText = '',
   onCommitText,
+  onDraftChange,
   onCancelEdit,
   hoverKind = '',
   hoverPriority = '',
@@ -124,6 +126,7 @@ export function PageOverlays({
     editingObjectId,
     editingText,
     onCommitText,
+    onDraftChange,
     onCancelEdit,
     hoverPriority,
     hoverKind,

@@ -176,6 +176,8 @@ interface PdfViewerProps {
   editingText?: string;
   /** 18C：Inline Editor 提交。 */
   onCommitText?: (text: string) => void;
+  /** 草稿变化上报：保存前可提交未 Enter 的改动。 */
+  onDraftChange?: (text: string) => void;
   /** 18C：Inline Editor 取消。 */
   onCancelEdit?: () => void;
   /** 18C：Hover 对象种类与优先级（命中反馈）。 */
@@ -345,6 +347,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     editingObjectId = null,
     editingText = '',
     onCommitText,
+    onDraftChange,
     onCancelEdit,
     hoverKind = '',
     hoverPriority = '',
@@ -789,6 +792,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
               editingObjectId={editingObjectId}
               editingText={editingText}
               onCommitText={onCommitText}
+              onDraftChange={onDraftChange}
               onCancelEdit={onCancelEdit}
               hoverKind={hoverKind}
               hoverPriority={hoverPriority}
