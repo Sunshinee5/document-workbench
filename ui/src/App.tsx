@@ -321,7 +321,7 @@ export default function App() {
   const pollFeedback = useCallback(() => void eventBridge.poll(), [eventBridge]);
 
   /** 提交结果统一回写两个投影：EditorState（编辑态）与 ViewModel（壳层脏标记）。 */
-  const acceptCommit = useCallback((info: CommitInfo | null) => {
+  const acceptCommit = useCallback((info: CommitInfo | null, autoSave = true) => {
     if (!info) {
       // 失败原因来自 EditorController 的最后错误，而不是 OCR 会话的错误。
       const reason = editor.snapshot.error || '提交失败：当前没有可提交的编辑事务';
@@ -341,8 +341,20 @@ export default function App() {
     setEditingInitialText('');
     editingDraftRef.current = null;
     pollFeedback();
-    push(`已提交编辑（v${info.before_version} → v${info.after_version}），按 Ctrl+S 保存后页面可见`, 'success');
-  }, [editor, viewModel, state.activeDocumentId, pollFeedback, push]);
+    push(`已提交编辑（v${info.before_version} → v${info.after_version}）`, 'success');
+    // 提交只改内存对象，PDF.js 必须等 Save 写盘后重读字节才会显示新文字。
+    // 自动接一次 Save，避免用户把「已提交」误当成「已保存」而以为编辑无效。
+    // 手动 Ctrl+S 的保存前补提交会传 autoSave=false，避免重复保存。
+    if (autoSave) {
+      eventBridge.markSaving();
+      void (async () => {
+        await viewModel.save();
+        refreshEditor();
+        pollFeedback();
+        eventBridge.settleSave(viewModel.snapshot.dirty);
+      })();
+    }
+  }, [editor, viewModel, state.activeDocumentId, refreshEditor, eventBridge, pollFeedback, push]);
 
   /** OCR 启动：只把意图交给 Controller，完成/失败统一走 Toast。 */
   const startOcr = useCallback(async (pages: number[], region: [number, number, number, number] | null) => {
@@ -384,7 +396,7 @@ export default function App() {
         if (editor.snapshot.editing.active && draft !== null && draft !== editingInitialText) {
           const info = await editor.commit(draft);
           if (info) {
-            acceptCommit(info);
+            acceptCommit(info, false);
           }
         }
         await viewModel.save();

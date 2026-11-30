@@ -271,6 +271,18 @@ fn from_lopdf_object(object: &LopdfObject) -> PdfOperand {
         LopdfObject::Array(items) => {
             PdfOperand::Array(items.iter().map(from_lopdf_object).collect())
         }
+        // 真实 PDF 的 `BDC`/`EMC` 标记内容是字典。旧实现把字典转成 Debug 文本，
+        // 回写时变成字面字符串，整页内容流语法被破坏（保存后自己的 Parser 读不出对象）。
+        LopdfObject::Dictionary(dict) => PdfOperand::Dictionary(
+            dict.iter()
+                .map(|(key, value)| {
+                    (
+                        String::from_utf8_lossy(key).into_owned(),
+                        from_lopdf_object(value),
+                    )
+                })
+                .collect(),
+        ),
         other => PdfOperand::Other(format!("{:?}", other)),
     }
 }
@@ -283,8 +295,16 @@ fn to_lopdf_object(operand: &PdfOperand) -> LopdfObject {
         PdfOperand::Integer(value) => LopdfObject::Integer(*value),
         PdfOperand::Real(value) => LopdfObject::Real(*value as f32),
         PdfOperand::Name(name) => LopdfObject::Name(name.as_bytes().to_vec()),
-        PdfOperand::String(bytes) => LopdfObject::String(bytes.clone(), StringFormat::Literal),
+        // 十六进制字符串是纯 ASCII：真实 PDF 的 CID 字形字节含 NUL/高位字节，
+        // 写回字面字符串会被 dw-pdf 的逐行解析器当成坏行（UTF-8 丢失），保存后对象树全乱。
+        PdfOperand::String(bytes) => LopdfObject::String(bytes.clone(), StringFormat::Hexadecimal),
         PdfOperand::Array(items) => LopdfObject::Array(items.iter().map(to_lopdf_object).collect()),
+        PdfOperand::Dictionary(items) => LopdfObject::Dictionary(
+            items
+                .iter()
+                .map(|(key, value)| (key.as_bytes().to_vec(), to_lopdf_object(value)))
+                .collect(),
+        ),
         PdfOperand::Other(text) => {
             LopdfObject::String(text.as_bytes().to_vec(), StringFormat::Literal)
         }

@@ -27,6 +27,8 @@ pub enum PdfOperand {
     Boolean(bool),
     /// `null`。
     Null,
+    /// PDF 字典（内容流 `BDC` 标记等），回写时必须仍是字典而不是字符串。
+    Dictionary(Vec<(String, PdfOperand)>),
     /// 其它 lopdf 类型（保留为可读文本，禁止丢弃）。
     Other(String),
 }

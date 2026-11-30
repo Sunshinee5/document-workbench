@@ -106,6 +106,21 @@ fn stream_bytes(path: &Path, page_no: usize) -> Vec<u8> {
         .to_vec()
 }
 
+
+/// 保存后字形可能是十六进制字符串（<65B0>）或字面字符串，统一按解码后的字节判断。
+fn stream_has_glyph(path: &Path, page_no: usize, glyph: &[u8]) -> bool {
+    let bytes = stream_bytes(path, page_no);
+    let ops = decode_operators(&bytes).expect("写盘后可解析");
+    ops.iter().any(|op| op.operands.iter().any(|operand| match operand {
+        dw_core::content::PdfOperand::String(value) => value.windows(glyph.len()).any(|w| w == glyph),
+        dw_core::content::PdfOperand::Array(items) => items.iter().any(|item| match item {
+            dw_core::content::PdfOperand::String(value) => value.windows(glyph.len()).any(|w| w == glyph),
+            _ => false,
+        }),
+        _ => false,
+    }))
+}
+
 /// 具备对象编辑能力的能力集。
 fn editing_capabilities() -> CapabilitySet {
     let mut set = CapabilitySet::new();
@@ -214,11 +229,7 @@ fn it01_replace_text_and_reopen() {
     let (patch, _before) = chain(&path, 1, "新");
     save_with_patch(&path, 1, &patch, true);
 
-    let after = stream_bytes(&path, 1);
-    assert!(
-        after.windows(2).any(|pair| pair == [0x65, 0xB0]),
-        "新字形未写回"
-    );
+    assert!(stream_has_glyph(&path, 1, &[0x65, 0xB0]), "新字形未写回");
 
     let document = core_document(&path, 1);
     let tree = PdfParser::new()
@@ -242,9 +253,7 @@ fn it02_multipage_edit() {
     save_with_patch(&path, 2, &patch, true);
 
     assert_eq!(stream_bytes(&path, 1), page1_before, "非目标页不得被改写");
-    assert!(stream_bytes(&path, 2)
-        .windows(2)
-        .any(|pair| pair == [0x65, 0xB0]));
+    assert!(stream_has_glyph(&path, 2, &[0x65, 0xB0]));
 }
 
 /// IT-03：Unknown Operator 在写盘后仍保留。
@@ -325,9 +334,7 @@ fn it05_repeated_save() {
     let (patch, _) = chain(&path, 1, "新");
     save_with_patch(&path, 1, &patch, true);
     save_with_patch(&path, 1, &patch, true);
-    assert!(stream_bytes(&path, 1)
-        .windows(2)
-        .any(|pair| pair == [0x65, 0xB0]));
+    assert!(stream_has_glyph(&path, 1, &[0x65, 0xB0]));
 }
 
 /// IT-06：增量保存包含 `/Prev`，且原文件字节为前缀。
@@ -353,9 +360,9 @@ fn it07_parser_consistency() {
     let before_page = before.get_page(PageId::new(1)).expect("页");
     let before_object = before_page
         .objects_by_z()
-        .first()
-        .copied()
-        .expect("对象")
+        .into_iter()
+        .find(|object| object.kind == ObjectKind::Unknown)
+        .expect("未改动的 Unknown 对象")
         .clone();
 
     let (patch, _) = chain(&path, 1, "新");
@@ -365,9 +372,9 @@ fn it07_parser_consistency() {
         .get_page(PageId::new(1))
         .expect("页")
         .objects_by_z()
-        .first()
-        .copied()
-        .expect("对象")
+        .into_iter()
+        .find(|object| object.kind == ObjectKind::Unknown)
+        .expect("未改动的 Unknown 对象")
         .clone();
 
     assert_eq!(before_object.object_id, after_object.object_id);
