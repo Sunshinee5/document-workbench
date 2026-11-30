@@ -321,14 +321,24 @@ export default function App() {
   const acceptCommit = useCallback((info: CommitInfo | null) => {
     if (!info) {
       // 失败原因来自 EditorController 的最后错误，而不是 OCR 会话的错误。
-      push(editor.snapshot.error || '提交失败：当前没有可提交的编辑事务', 'error');
+      const reason = editor.snapshot.error || '提交失败：当前没有可提交的编辑事务';
+      // 关键：commit 被 Core 拒绝时也必须把 UI 与 Core 重新对齐。
+      // 若编辑会话已被 C-7 联动自动取消，这里能让编辑框即时消失，
+      // 避免用户卡在一个「Core 已结束、UI 仍显示」的僵尸编辑态里。
+      void editor.refresh(state.activeDocumentId ?? 0).then(() => pollFeedback());
+      push(reason, 'error');
       return;
     }
     editor.applySnapshot(info.snapshot);
     viewModel.applyEditorSnapshot(info.snapshot);
+    // 提交成功后 mode 不能停在 edit：否则 Ribbon 一直显示「编辑模式」，
+    // 且编辑按钮 / 光标态与 Core 的 Idle 不一致。回到 browse 才符合真值。
+    setModeState('browse');
+    editor.setMode('browse');
+    setEditingInitialText('');
     pollFeedback();
-    push(`已提交编辑（v${info.before_version} → v${info.after_version}），保存后页面可见`, 'success');
-  }, [editor, viewModel, pollFeedback, push]);
+    push(`已提交编辑（v${info.before_version} → v${info.after_version}），按 Ctrl+S 保存后页面可见`, 'success');
+  }, [editor, viewModel, state.activeDocumentId, pollFeedback, push]);
 
   /** OCR 启动：只把意图交给 Controller，完成/失败统一走 Toast。 */
   const startOcr = useCallback(async (pages: number[], region: [number, number, number, number] | null) => {
@@ -437,7 +447,13 @@ export default function App() {
       })();
     },
     commit: () => void editor.commit().then(acceptCommit),
-    cancel: () => void editor.cancel().then(pollFeedback),
+    cancel: () => void editor.cancel().then(() => {
+      // 取消编辑后回到 browse：编辑框消失的同时光标 / Ribbon 模式也要复位。
+      setModeState('browse');
+      editor.setMode('browse');
+      setEditingInitialText('');
+      pollFeedback();
+    }),
     replaceText: (text) => void editor.commit(text).then(acceptCommit),
     selectAll: () => void editor.selectAll(editorState.page).then(pollFeedback),
     clearSelection: () => void editor.clearSelection(editorState.page).then(pollFeedback),

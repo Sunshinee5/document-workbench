@@ -154,12 +154,24 @@ function InlineTextEditor({ props }: { props: OverlayRenderProps }) {
         onClick={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
+          // 只吞掉本输入框自己处理的 Enter / Escape；其余键（尤其 Ctrl+S 保存、
+          // Ctrl+Z 撤销、Ctrl+F 搜索、F2 等）必须放行到窗口级快捷键监听，
+          // 否则编辑态下键盘「全部失效」，表现为无法保存 / 无法退出。
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
+            event.stopPropagation();
             props.onCommitText?.(draft);
-          } else if (event.key === 'Escape') {
+            return;
+          }
+          if (event.key === 'Escape') {
             event.preventDefault();
+            event.stopPropagation();
             props.onCancelEdit?.();
+            return;
+          }
+          // 组合键一律交给全局 ShortcutRegistry（Ctrl+S / Ctrl+Z / Ctrl+F ...）。
+          if (event.ctrlKey || event.metaKey || event.altKey) {
+            return;
           }
           event.stopPropagation();
         }}
