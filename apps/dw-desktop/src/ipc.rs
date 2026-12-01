@@ -1360,6 +1360,20 @@ fn run_save(
         }
         let dirty = document.save_state() == DocumentSaveState::Dirty;
 
+        // Save 成功后必须用磁盘新字节重建编辑快照。否则下一轮编辑仍按 commit 前的
+        // 旧 glyph 定位 Tj；同页多文本对象时匹配失败会回退到第一个 Tj，表现为
+        // 「二次编辑改错对象 / 改了没变」。reload 只重建对象树，不动 History 与 Selection。
+        // 另存为要先把源路径指向本次写出的文件，保证 reload 读的是新文件。
+        if save_as {
+            document.set_source_path(&final_path);
+        }
+        if let Err(error) = lock(&state.editor).reload(document) {
+            dw_log::warn(
+                "editor",
+                &format!("保存后重载编辑快照失败：{:?}（不影响本次保存结果）", error),
+            );
+        }
+
         let recovery = RecoveryStore::new(".");
         match recovery.save_session(session_id, session) {
             Ok(path) => recovery_path = path.display().to_string(),

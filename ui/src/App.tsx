@@ -328,7 +328,16 @@ export default function App() {
       // 关键：commit 被 Core 拒绝时也必须把 UI 与 Core 重新对齐。
       // 若编辑会话已被 C-7 联动自动取消，这里能让编辑框即时消失，
       // 避免用户卡在一个「Core 已结束、UI 仍显示」的僵尸编辑态里。
-      void editor.refresh(state.activeDocumentId ?? 0).then(() => pollFeedback());
+      // 若 Core 仍保留事务（如校验失败），则保留编辑框让用户改后重试。
+      void editor.refresh(state.activeDocumentId ?? 0).then(() => {
+        if (!editor.snapshot.editing.active) {
+          setModeState('browse');
+          editor.setMode('browse');
+          setEditingInitialText('');
+          editingDraftRef.current = null;
+        }
+        pollFeedback();
+      });
       push(reason, 'error');
       return;
     }
@@ -348,7 +357,8 @@ export default function App() {
     if (autoSave) {
       eventBridge.markSaving();
       void (async () => {
-        await viewModel.save();
+        const saved = await viewModel.save();
+        if (!saved) push(viewModel.snapshot.error || '保存失败', 'error');
         refreshEditor();
         pollFeedback();
         eventBridge.settleSave(viewModel.snapshot.dirty);
@@ -399,7 +409,8 @@ export default function App() {
             acceptCommit(info, false);
           }
         }
-        await viewModel.save();
+        const saved = await viewModel.save();
+        if (!saved) push(viewModel.snapshot.error || '保存失败', 'error');
         refreshEditor();
         pollFeedback();
         // 命令已返回：清 pending，避免后端不写盘（Clean 跳过）时永久停在"保存中…"。

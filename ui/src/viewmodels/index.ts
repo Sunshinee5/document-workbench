@@ -552,17 +552,19 @@ export class WorkbenchViewModel {
 
   // ---- Feature-04：保存 / 另存为。真值在后端 save_point 与 DocumentState。 ----
 
-  /** 保存当前文档：Clean 时后端直接跳过写盘，不发 SaveStarted。 */
-  async save(): Promise<void> {
+  /** 保存当前文档：Clean 时后端直接跳过写盘，不发 SaveStarted。返回是否真正保存成功。 */
+  async save(): Promise<boolean> {
     if (this.stateValue.activeDocumentId === null) {
-      return;
+      return false;
     }
     this.update({ error: '', status: '正在保存…' });
     try {
       this.applySaveInfo(await saveDocument());
+      return true;
     } catch (error) {
       const text = messageOf(error);
       this.update({ error: text, status: `保存失败：${text}` });
+      return false;
     }
   }
 
